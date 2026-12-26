@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Rebuilds public/iron_front.js and public/iron_front.wasm using Emscripten + SDL2.
+# Expects EMSDK to be installed (default lookup: /tmp/emsdk) or em++ in PATH.
+
+if ! command -v em++ >/dev/null 2>&1; then
+  if [ -f "${EMSDK:-/tmp/emsdk}/emsdk_env.sh" ]; then
+    # shellcheck disable=SC1090
+    EMSDK_QUIET=1 source "${EMSDK:-/tmp/emsdk}/emsdk_env.sh"
+  else
+    echo "Error: em++ not found and emsdk_env.sh missing." >&2
+    exit 1
+  fi
+fi
+
+mkdir -p public
+
+em++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror -I. \
+  engine/core/error.cpp \
+  engine/core/lifecycle.cpp \
+  engine/core/engine_context.cpp \
+  engine/platform/platform_emscripten.cpp \
+  engine/memory/memory_tracker.cpp \
+  engine/logging/logger.cpp \
+  engine/configuration/config.cpp \
+  engine/time/clock.cpp \
+  engine/runtime/app_loop.cpp \
+  engine/graphics/camera2d.cpp \
+  engine/graphics/resource_manager.cpp \
+  engine/graphics/texture_atlas.cpp \
+  engine/graphics/pixel_renderer.cpp \
+  engine/graphics/test_sprites.cpp \
+  engine/world/rng_noise.cpp \
+  engine/world/world_generator.cpp \
+  engine/runtime/iron_front_main.cpp \
+  -sUSE_SDL=2 \
+  -sINITIAL_MEMORY=16777216 \
+  -sALLOW_MEMORY_GROWTH=1 \
+  -sMAXIMUM_MEMORY=268435456 \
+  -sENVIRONMENT=web \
+  -o public/iron_front.js
