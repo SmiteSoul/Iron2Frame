@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Iron Front — Procedural World Generator (WASM)</title>
+    <title>Iron Front — Sistema Económico y Recursos (WASM)</title>
     <meta
       name="description"
-      content="C++17 / SDL2 / WebAssembly procedural regional world map generator with 40 provinces and 6 connected nations."
+      content="Motor C++17 / SDL2 / WebAssembly con mapa procedural, simulación temporal y sistema económico nacional y provincial en español."
     />
-    <meta property="og:title" content="Iron Front — Procedural World Generator (WASM)" />
+    <meta property="og:title" content="Iron Front — Sistema Económico y Recursos (WASM)" />
     <meta
       property="og:description"
-      content="C++17 / SDL2 / WebAssembly procedural regional world map generator with 40 provinces and 6 connected nations."
+      content="Motor C++17 / SDL2 / WebAssembly con mapa procedural, simulación temporal y sistema económico nacional y provincial en español."
     />
     <meta property="og:type" content="website" />
     <style>
@@ -33,7 +33,7 @@
 
       #canvas-frame {
         position: relative;
-        width: min(1280px, 98vw);
+        width: min(1280px, 100vw, calc((100vh - 24px) * 16 / 9));
         aspect-ratio: 16 / 9;
         background: #0c1014;
         border: 1px solid #2b3c4d;
@@ -74,7 +74,7 @@
         oncontextmenu="event.preventDefault()"
       ></canvas>
     </div>
-    <div id="status">Loading iron_front.wasm...</div>
+    <div id="status">Cargando iron_front.wasm...</div>
 
     <script>
       (function () {
@@ -118,19 +118,19 @@
             }
           },
           onRuntimeInitialized: function () {
-            statusEl.textContent = "WASM module loaded (iron_front.wasm)";
+            statusEl.textContent = "Módulo WebAssembly cargado (iron_front.wasm)";
             statusEl.className = "";
             canvas.focus();
           },
           onAbort: function (what) {
-            statusEl.textContent = "WASM aborted: " + String(what);
+            statusEl.textContent = "Error en WebAssembly: " + String(what);
             statusEl.className = "error";
           }
         };
 
         canvas.addEventListener("webglcontextlost", function (event) {
           event.preventDefault();
-          statusEl.textContent = "WebGL context lost.";
+          statusEl.textContent = "Se perdió el contexto gráfico WebGL.";
           statusEl.className = "error";
         });
       })();

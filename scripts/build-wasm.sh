@@ -33,10 +33,29 @@ em++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wer
   engine/graphics/test_sprites.cpp \
   engine/world/rng_noise.cpp \
   engine/world/world_generator.cpp \
+  engine/geo/geo_binary.cpp \
+  engine/geo/geo_projector.cpp \
+  engine/geo/geo_economy_bridge.cpp \
+  engine/simulation/world_clock.cpp \
+  engine/simulation/event_queue.cpp \
+  engine/simulation/simulation_scheduler.cpp \
+  engine/simulation/simulation_manager.cpp \
+  engine/localization/localization.cpp \
+  engine/economy/economy_system.cpp \
+  engine/military/military_data.cpp \
+  engine/military/naval_graph.cpp \
+  engine/military/military_system.cpp \
+  engine/ai/doctrine_manager.cpp \
+  engine/ai/diplomacy_system.cpp \
+  engine/ai/intelligence_system.cpp \
+  engine/ai/ai_components.cpp \
+  engine/ai/ai_manager.cpp \
   engine/runtime/iron_front_main.cpp \
   -sUSE_SDL=2 \
-  -sINITIAL_MEMORY=16777216 \
+  -sINITIAL_MEMORY=33554432 \
   -sALLOW_MEMORY_GROWTH=1 \
   -sMAXIMUM_MEMORY=268435456 \
   -sENVIRONMENT=web \
+  --preload-file data/germany.ifgeo@/data/germany.ifgeo \
+  --preload-file data/doctrina_iron_front.json@/data/doctrina_iron_front.json \
   -o public/iron_front.js

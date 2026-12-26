@@ -89,6 +89,23 @@ if(ENGINE_BUILD_SDL_APP)
         engine/graphics/test_sprites.cpp
         engine/world/rng_noise.cpp
         engine/world/world_generator.cpp
+        engine/geo/geo_binary.cpp
+        engine/geo/geo_projector.cpp
+        engine/geo/geo_economy_bridge.cpp
+        engine/simulation/world_clock.cpp
+        engine/simulation/event_queue.cpp
+        engine/simulation/simulation_scheduler.cpp
+        engine/simulation/simulation_manager.cpp
+        engine/localization/localization.cpp
+        engine/economy/economy_system.cpp
+        engine/military/military_data.cpp
+        engine/military/naval_graph.cpp
+        engine/military/military_system.cpp
+        engine/ai/doctrine_manager.cpp
+        engine/ai/diplomacy_system.cpp
+        engine/ai/intelligence_system.cpp
+        engine/ai/ai_components.cpp
+        engine/ai/ai_manager.cpp
         engine/runtime/iron_front_main.cpp
     )
     target_link_libraries(iron_front PRIVATE engine_core)
@@ -98,10 +115,12 @@ if(ENGINE_BUILD_SDL_APP)
         target_compile_options(iron_front PRIVATE "-sUSE_SDL=2")
         target_link_options(iron_front PRIVATE
             "-sUSE_SDL=2"
-            "-sINITIAL_MEMORY=16777216"
+            "-sINITIAL_MEMORY=33554432"
             "-sALLOW_MEMORY_GROWTH=1"
             "-sMAXIMUM_MEMORY=268435456"
             "-sENVIRONMENT=web"
+            "--preload-file" "${CMAKE_CURRENT_SOURCE_DIR}/data/germany.ifgeo@/data/germany.ifgeo"
+            "--preload-file" "${CMAKE_CURRENT_SOURCE_DIR}/data/doctrina_iron_front.json@/data/doctrina_iron_front.json"
         )
         set_target_properties(iron_front PROPERTIES SUFFIX ".js")
     else()
@@ -110,6 +129,13 @@ if(ENGINE_BUILD_SDL_APP)
         if(TARGET SDL2::SDL2main)
             target_link_libraries(iron_front PRIVATE SDL2::SDL2main)
         endif()
+        add_custom_command(TARGET iron_front POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:iron_front>/data"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/germany.ifgeo"
+                "$<TARGET_FILE_DIR:iron_front>/data/germany.ifgeo"
+            COMMENT "Copiando paquete geográfico sin conexión data/germany.ifgeo"
+        )
     endif()
 endif()
 
@@ -118,6 +144,23 @@ if(ENGINE_BUILD_TESTS)
         engine/graphics/camera2d.cpp
         engine/world/rng_noise.cpp
         engine/world/world_generator.cpp
+        engine/geo/geo_binary.cpp
+        engine/geo/geo_projector.cpp
+        engine/geo/geo_economy_bridge.cpp
+        engine/simulation/world_clock.cpp
+        engine/simulation/event_queue.cpp
+        engine/simulation/simulation_scheduler.cpp
+        engine/simulation/simulation_manager.cpp
+        engine/localization/localization.cpp
+        engine/economy/economy_system.cpp
+        engine/military/military_data.cpp
+        engine/military/naval_graph.cpp
+        engine/military/military_system.cpp
+        engine/ai/doctrine_manager.cpp
+        engine/ai/diplomacy_system.cpp
+        engine/ai/intelligence_system.cpp
+        engine/ai/ai_components.cpp
+        engine/ai/ai_manager.cpp
         tests/test_main.cpp
         tests/test_core.cpp
         tests/test_platform.cpp
@@ -127,6 +170,11 @@ if(ENGINE_BUILD_TESTS)
         tests/test_time_and_loop.cpp
         tests/test_graphics.cpp
         tests/test_world.cpp
+        tests/test_simulation.cpp
+        tests/test_economy.cpp
+        tests/test_geo.cpp
+        tests/test_military.cpp
+        tests/test_ai.cpp
     )
     target_link_libraries(engine_tests PRIVATE engine_core)
     engine_apply_compiler_options(engine_tests)
@@ -138,6 +186,30 @@ if(ENGINE_BUILD_TESTS)
     )
     target_link_libraries(world_eval PRIVATE engine_core)
     engine_apply_compiler_options(world_eval)
+
+    add_executable(sim_bench
+        engine/simulation/world_clock.cpp
+        engine/simulation/event_queue.cpp
+        engine/simulation/simulation_scheduler.cpp
+        engine/simulation/simulation_manager.cpp
+        tests/sim_bench.cpp
+    )
+    target_link_libraries(sim_bench PRIVATE engine_core)
+    engine_apply_compiler_options(sim_bench)
+
+    add_executable(economy_bench
+        engine/world/rng_noise.cpp
+        engine/world/world_generator.cpp
+        engine/simulation/world_clock.cpp
+        engine/simulation/event_queue.cpp
+        engine/simulation/simulation_scheduler.cpp
+        engine/simulation/simulation_manager.cpp
+        engine/localization/localization.cpp
+        engine/economy/economy_system.cpp
+        tests/economy_bench.cpp
+    )
+    target_link_libraries(economy_bench PRIVATE engine_core)
+    engine_apply_compiler_options(economy_bench)
 
     enable_testing()
     if(NOT CMAKE_CROSSCOMPILING)

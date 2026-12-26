@@ -1,36 +1,160 @@
 #ifndef ENGINE_PLATFORM_BITMAP_FONT_HPP
 #define ENGINE_PLATFORM_BITMAP_FONT_HPP
 
+#include <cstddef>
 #include <cstdint>
 
 namespace engine::platform {
 
-/// Minimal 5x7 ASCII bitmap font table (characters 32..95, uppercase + digits + punctuation).
-/// Keeps text rendering 100% self-contained inside C++/SDL2 with zero external font files,
-/// zero heap allocation, and identical output on WebAssembly and Windows 7 x86 32-bit.
+/// Tabla mínima de fuente bitmap 5x7 autocontenida (ASCII 32..95 + signos
+/// españoles UTF-8: Á, É, Í, Ó, Ú, Ü, Ñ, ¿, ¡, ·, µ).
+/// Mantiene el renderizado de texto 100% en C++/SDL2 sin archivos externos,
+/// sin asignaciones dinámicas y con salida idéntica en WebAssembly y Win7 x86.
 constexpr int kBitmapFontWidth = 5;
 constexpr int kBitmapFontHeight = 7;
 
-inline const std::uint8_t* get_glyph_5x7(char ch) noexcept {
-    if (ch == '|') {
-        static constexpr std::uint8_t kPipeGlyph[7] = {
-            0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04
-        };
-        return kPipeGlyph;
+/// Decodifica el siguiente punto de código UTF-8 y avanza el puntero.
+inline std::uint32_t next_utf8_codepoint(const char*& ptr) noexcept {
+    if (ptr == nullptr || *ptr == '\0') {
+        return 0U;
     }
-    if (ch == '~') {
-        static constexpr std::uint8_t kTildeGlyph[7] = {
-            0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00
-        };
-        return kTildeGlyph;
+    const auto b0 = static_cast<unsigned char>(*ptr);
+    if ((b0 & 0x80U) == 0U) {
+        ++ptr;
+        return static_cast<std::uint32_t>(b0);
+    }
+    if ((b0 & 0xE0U) == 0xC0U && ptr[1] != '\0') {
+        const auto b1 = static_cast<unsigned char>(ptr[1]);
+        ptr += 2;
+        return ((static_cast<std::uint32_t>(b0 & 0x1FU)) << 6U) |
+               static_cast<std::uint32_t>(b1 & 0x3FU);
+    }
+    if ((b0 & 0xF0U) == 0xE0U && ptr[1] != '\0' && ptr[2] != '\0') {
+        const auto b1 = static_cast<unsigned char>(ptr[1]);
+        const auto b2 = static_cast<unsigned char>(ptr[2]);
+        ptr += 3;
+        return ((static_cast<std::uint32_t>(b0 & 0x0FU)) << 12U) |
+               ((static_cast<std::uint32_t>(b1 & 0x3FU)) << 6U) |
+               static_cast<std::uint32_t>(b2 & 0x3FU);
+    }
+    ++ptr;
+    return '?';
+}
+
+/// Cuenta la cantidad de glifos visibles en una cadena UTF-8.
+inline int utf8_glyph_count(const char* text) noexcept {
+    if (text == nullptr) {
+        return 0;
+    }
+    int count = 0;
+    const char* p = text;
+    while (*p != '\0') {
+        if (next_utf8_codepoint(p) != '\n') {
+            ++count;
+        }
+    }
+    return count;
+}
+
+/// Obtiene el glifo 5x7 para un punto de código Unicode (convierte minúsculas a mayúsculas).
+inline const std::uint8_t* get_glyph_5x7_cp(std::uint32_t cp) noexcept {
+    if (cp == '|') {
+        static constexpr std::uint8_t kPipe[7] = {0x04,0x04,0x04,0x04,0x04,0x04,0x04};
+        return kPipe;
+    }
+    if (cp == '~') {
+        static constexpr std::uint8_t kTilde[7] = {0x00,0x08,0x15,0x02,0x00,0x00,0x00};
+        return kTilde;
+    }
+    // Glifos latinos en español (mayúsculas y minúsculas comparten forma compacta).
+    switch (cp) {
+        case 0x00C1U: // Á
+        case 0x00E1U: { // á
+            static constexpr std::uint8_t g[7] = {0x02,0x04,0x0E,0x11,0x1F,0x11,0x11};
+            return g;
+        }
+        case 0x00C9U: // É
+        case 0x00E9U: { // é
+            static constexpr std::uint8_t g[7] = {0x02,0x04,0x1F,0x10,0x1E,0x10,0x1F};
+            return g;
+        }
+        case 0x00CDU: // Í
+        case 0x00EDU: { // í
+            static constexpr std::uint8_t g[7] = {0x02,0x04,0x0E,0x04,0x04,0x04,0x0E};
+            return g;
+        }
+        case 0x00D3U: // Ó
+        case 0x00F3U: { // ó
+            static constexpr std::uint8_t g[7] = {0x02,0x04,0x0E,0x11,0x11,0x11,0x0E};
+            return g;
+        }
+        case 0x00DAU: // Ú
+        case 0x00FAU: { // ú
+            static constexpr std::uint8_t g[7] = {0x02,0x04,0x11,0x11,0x11,0x11,0x0E};
+            return g;
+        }
+        case 0x00DCU: // Ü
+        case 0x00FCU: { // ü
+            static constexpr std::uint8_t g[7] = {0x0A,0x00,0x11,0x11,0x11,0x11,0x0E};
+            return g;
+        }
+        case 0x00C4U: // Ä
+        case 0x00E4U: { // ä
+            static constexpr std::uint8_t g[7] = {0x0A,0x00,0x0E,0x11,0x1F,0x11,0x11};
+            return g;
+        }
+        case 0x00D6U: // Ö
+        case 0x00F6U: { // ö
+            static constexpr std::uint8_t g[7] = {0x0A,0x00,0x0E,0x11,0x11,0x11,0x0E};
+            return g;
+        }
+        case 0x00DFU: { // ß
+            static constexpr std::uint8_t g[7] = {0x0E,0x11,0x1E,0x11,0x1E,0x10,0x10};
+            return g;
+        }
+        case 0x00B2U: { // ²
+            static constexpr std::uint8_t g[7] = {0x0E,0x02,0x04,0x0E,0x00,0x00,0x00};
+            return g;
+        }
+        case 0x20ACU: { // €
+            static constexpr std::uint8_t g[7] = {0x06,0x09,0x1E,0x08,0x1E,0x09,0x06};
+            return g;
+        }
+        case 0x00D1U: // Ñ
+        case 0x00F1U: { // ñ
+            static constexpr std::uint8_t g[7] = {0x0D,0x16,0x11,0x19,0x15,0x13,0x11};
+            return g;
+        }
+        case 0x00BFU: { // ¿
+            static constexpr std::uint8_t g[7] = {0x04,0x00,0x04,0x0C,0x10,0x11,0x0E};
+            return g;
+        }
+        case 0x00A1U: { // ¡
+            static constexpr std::uint8_t g[7] = {0x04,0x00,0x04,0x04,0x04,0x04,0x04};
+            return g;
+        }
+        case 0x00B7U: { // ·
+            static constexpr std::uint8_t g[7] = {0x00,0x00,0x00,0x04,0x00,0x00,0x00};
+            return g;
+        }
+        case 0x00B5U: { // µ
+            static constexpr std::uint8_t g[7] = {0x00,0x00,0x12,0x12,0x12,0x1C,0x10};
+            return g;
+        }
+        case 0x00A9U: { // ©
+            static constexpr std::uint8_t g[7] = {0x0E,0x11,0x15,0x14,0x15,0x11,0x0E};
+            return g;
+        }
+        default:
+            break;
     }
 
-    // Convert lowercase ASCII to uppercase to keep the table compact.
-    if (ch >= 'a' && ch <= 'z') {
-        ch = static_cast<char>(ch - 'a' + 'A');
+    // Convertir ASCII minúsculas a mayúsculas para mantener compacta la tabla.
+    if (cp >= 'a' && cp <= 'z') {
+        cp = cp - 'a' + 'A';
     }
-    if (ch < 32 || ch > 95) {
-        ch = '?';
+    if (cp < 32U || cp > 95U) {
+        cp = '?';
     }
 
     static constexpr std::uint8_t kGlyphs[64][7] = {
@@ -100,7 +224,11 @@ inline const std::uint8_t* get_glyph_5x7(char ch) noexcept {
         {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}  // '_' 95
     };
 
-    return kGlyphs[static_cast<unsigned char>(ch) - 32U];
+    return kGlyphs[cp - 32U];
+}
+
+inline const std::uint8_t* get_glyph_5x7(char ch) noexcept {
+    return get_glyph_5x7_cp(static_cast<unsigned char>(ch));
 }
 
 } // namespace engine::platform

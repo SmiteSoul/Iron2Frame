@@ -48,36 +48,37 @@ inline graphics::Color mix_color(graphics::Color a, graphics::Color b, float t) 
     };
 }
 
-/// Checks if a province subset belonging to `nation_id` forms a single connected graph component.
+/// Verifica si las provincias de una nación forman un componente conectado
+/// (incluyendo cruces de estrecho <= 52 px hacia islas costeras de la misma nación).
 bool is_nation_connected(const WorldMap& world, std::uint8_t nation_id, std::uint16_t exclude_pid = kNoProvince) noexcept {
-    std::vector<std::uint8_t> visited(world.provinces.size(), 0U);
-    int total = 0;
-    std::uint16_t start = kNoProvince;
-
+    std::vector<std::uint16_t> owned;
+    owned.reserve(world.provinces.size());
     for (const Province& p : world.provinces) {
         if (p.nation_id == nation_id && p.id != exclude_pid && p.area_pixels > 0) {
-            if (start == kNoProvince) {
-                start = p.id;
-            }
-            ++total;
+            owned.push_back(p.id);
         }
     }
 
-    if (total <= 1) {
+    if (owned.size() <= 1) {
         return true;
     }
 
+    std::vector<std::uint8_t> visited(world.provinces.size(), 0U);
     std::vector<std::uint16_t> stack;
-    stack.reserve(static_cast<std::size_t>(total));
-    stack.push_back(start);
-    visited[start] = 1U;
-    int reached = 0;
+    stack.reserve(owned.size());
+    stack.push_back(owned[0]);
+    visited[owned[0]] = 1U;
+    std::size_t reached = 0;
+
+    constexpr float kMaxStraitDistSq = 58.0f * 58.0f;
 
     while (!stack.empty()) {
         const std::uint16_t cur = stack.back();
         stack.pop_back();
         ++reached;
-        for (const ProvinceNeighbor& n : world.provinces[cur].neighbors) {
+
+        const Province& cp = world.provinces[cur];
+        for (const ProvinceNeighbor& n : cp.neighbors) {
             if (n.province_id == exclude_pid || visited[n.province_id] != 0) {
                 continue;
             }
@@ -86,12 +87,32 @@ bool is_nation_connected(const WorldMap& world, std::uint8_t nation_id, std::uin
                 stack.push_back(n.province_id);
             }
         }
+
+        // Permitir conexión marítima corta hacia islas de la misma nación (estrechos reales).
+        for (std::uint16_t oid : owned) {
+            if (visited[oid] != 0) {
+                continue;
+            }
+            const Province& op = world.provinces[oid];
+            if (op.landmass_id == cp.landmass_id) {
+                continue;
+            }
+            if (!cp.is_coastal || !op.is_coastal) {
+                continue;
+            }
+            const int dx = std::max(0, std::max(cp.min_x - op.max_x, op.min_x - cp.max_x));
+            const int dy = std::max(0, std::max(cp.min_y - op.max_y, op.min_y - cp.max_y));
+            if (static_cast<float>(dx * dx + dy * dy) <= kMaxStraitDistSq) {
+                visited[oid] = 1U;
+                stack.push_back(oid);
+            }
+        }
     }
 
-    return reached == total;
+    return reached == owned.size();
 }
 
-/// Rebuilds `nation.provinces`, `nation.center_x/y`, and `nation.total_area` from province ownership.
+/// Recalcula `nation.provinces`, `nation.total_area` y un punto de etiqueta garantizado en tierra.
 void rebuild_nation_summaries(WorldMap& world) noexcept {
     for (Nation& nation : world.nations) {
         nation.provinces.clear();
@@ -112,10 +133,41 @@ void rebuild_nation_summaries(WorldMap& world) noexcept {
     }
 
     for (Nation& nation : world.nations) {
-        if (nation.total_area > 0) {
-            const float inv = 1.0f / static_cast<float>(nation.total_area);
-            nation.center_x *= inv;
-            nation.center_y *= inv;
+        if (nation.total_area == 0 || nation.provinces.empty()) {
+            continue;
+        }
+        const float inv = 1.0f / static_cast<float>(nation.total_area);
+        const float wcx = nation.center_x * inv;
+        const float wcy = nation.center_y * inv;
+
+        // Si el centroide ponderado cae en mar o fuera de la nación (p. ej. forma curva/bahía),
+        // ubicar la etiqueta sobre la provincia propia más cercana al centroide.
+        const int ix = static_cast<int>(wcx + 0.5f);
+        const int iy = static_cast<int>(wcy + 0.5f);
+        const std::uint8_t hit_nid = world.nation_at(ix, iy);
+        if (hit_nid == nation.id) {
+            nation.center_x = wcx;
+            nation.center_y = wcy;
+        } else {
+            float best_score = std::numeric_limits<float>::max();
+            float best_x = wcx;
+            float best_y = wcy;
+            for (std::uint16_t pid : nation.provinces) {
+                const Province& p = world.provinces[pid];
+                const float dx = p.center_x - wcx;
+                const float dy = p.center_y - wcy;
+                const float dist = std::sqrt(dx * dx + dy * dy);
+                // Penalizar islas pequeñas como ancla del nombre nacional.
+                const float island_pen = (p.landmass_id != 1) ? 120.0f : 0.0f;
+                const float score = dist + island_pen;
+                if (score < best_score) {
+                    best_score = score;
+                    best_x = p.center_x;
+                    best_y = p.center_y;
+                }
+            }
+            nation.center_x = best_x;
+            nation.center_y = best_y;
         }
     }
 }
@@ -153,12 +205,12 @@ void init_default_nations(std::vector<Nation>& nations) {
     };
 
     static constexpr NationDef kDefs[kNationCount] = {
-        {"Albion",  {86, 122, 134, 255}, {122, 158, 170, 255}}, // Maritime steel-teal
-        {"Varenia", {143, 86, 82, 255},  {178, 118, 112, 255}}, // Dusty burgundy-rose
-        {"Dravik",  {78, 112, 88, 255},  {112, 148, 120, 255}}, // Cool pine slate-green
-        {"Solmark", {166, 140, 80, 255}, {198, 174, 112, 255}}, // Muted brass ochre
-        {"Ostland", {109, 120, 73, 255}, {142, 154, 102, 255}}, // Olive-drab khaki
-        {"Meridia", {158, 111, 74, 255}, {190, 142, 104, 255}}  // Warm terracotta-sand
+        {"Albion",  {82, 128, 144, 255}, {126, 172, 188, 255}}, // Azul acero marítimo
+        {"Varenia", {154, 86, 82, 255},  {192, 126, 120, 255}}, // Burdeos cartográfico
+        {"Dravik",  {78, 122, 92, 255},  {118, 162, 130, 255}}, // Verde pino pizarra
+        {"Solmark", {176, 146, 78, 255}, {210, 182, 114, 255}}, // Ocre latón apagado
+        {"Ostland", {112, 128, 70, 255}, {148, 166, 102, 255}}, // Oliva campaña
+        {"Meridia", {168, 112, 70, 255}, {202, 148, 104, 255}}  // Terracota cálida
     };
 
     for (std::uint8_t i = 0; i < kNationCount; ++i) {
@@ -431,44 +483,75 @@ core::Error stage_generate_continent(const GenerationParams& params, WorldMap& w
         float y;
         float inv_rx;
         float inv_ry;
+        float weight;
     };
 
-    // Five asymmetric overlapping continental lobes (west cape, north-west massif, central
-    // heartland, southern peninsula, eastern body). Varied offsets per seed prevent repeated
-    // silhouettes while keeping a connected European-style landmass.
-    const bool flip_tilt = (rng.next_u32() & 1U) != 0;
-    const float tilt = flip_tilt ? -1.0f : 1.0f;
-    const Lobe lobes[5] = {
-        {rng.next_range(-0.56f, -0.34f), rng.next_range(-0.24f, 0.24f) + 0.08f * tilt,
-         rng.next_range(1.75f, 2.25f), rng.next_range(1.42f, 1.90f)},
-        {rng.next_range(-0.28f, 0.04f), rng.next_range(-0.34f, -0.06f),
-         rng.next_range(1.48f, 1.92f), rng.next_range(1.30f, 1.68f)},
-        {rng.next_range(-0.08f, 0.16f), rng.next_range(-0.10f, 0.16f),
-         rng.next_range(1.28f, 1.65f), rng.next_range(1.25f, 1.62f)},
-        {rng.next_range(-0.22f, 0.22f), rng.next_range(0.08f, 0.36f),
-         rng.next_range(1.62f, 2.15f), rng.next_range(1.42f, 1.88f)},
-        {rng.next_range(0.28f, 0.54f), rng.next_range(-0.26f, 0.22f) - 0.06f * tilt,
-         rng.next_range(1.48f, 1.92f), rng.next_range(1.28f, 1.72f)},
+    // Esqueleto continental asimétrico de 7 lóbulos de inspiración europea que
+    // aprovecha ~85-90% del ancho y ~75-85% del alto, con penínsulas marcadas,
+    // estrechamientos, salientes y variación real de anchura.
+    const bool flip_x = (rng.next_u32() & 1U) != 0;
+    const bool flip_y = (rng.next_u32() & 1U) != 0;
+    const float sx_dir = flip_x ? -1.0f : 1.0f;
+    const float sy_dir = flip_y ? -1.0f : 1.0f;
+
+    const Lobe lobes[7] = {
+        // Cabo / península occidental avanzada (tipo Ibérica/Bretaña)
+        {sx_dir * rng.next_range(-0.78f, -0.62f), sy_dir * rng.next_range(0.06f, 0.34f),
+         rng.next_range(2.20f, 2.75f), rng.next_range(2.00f, 2.55f), 1.00f},
+        // Macizo noroccidental / brazo alto
+        {sx_dir * rng.next_range(-0.56f, -0.30f), sy_dir * rng.next_range(-0.56f, -0.26f),
+         rng.next_range(1.75f, 2.25f), rng.next_range(1.70f, 2.20f), 1.00f},
+        // Península septentrional alargada (tipo Escandinavia/Jutlandia)
+        {sx_dir * rng.next_range(-0.14f, 0.24f), sy_dir * rng.next_range(-0.68f, -0.44f),
+         rng.next_range(2.00f, 2.65f), rng.next_range(1.85f, 2.40f), 0.96f},
+        // Núcleo central algo más estrecho (genera cintura continental)
+        {sx_dir * rng.next_range(-0.22f, 0.14f), sy_dir * rng.next_range(-0.10f, 0.14f),
+         rng.next_range(1.48f, 1.85f), rng.next_range(1.58f, 2.05f), 1.04f},
+        // Península meridional inclinada (tipo Italia/Balcanes)
+        {sx_dir * rng.next_range(-0.28f, 0.22f), sy_dir * rng.next_range(0.36f, 0.62f),
+         rng.next_range(2.20f, 2.90f), rng.next_range(1.85f, 2.45f), 0.98f},
+        // Masa oriental ancha (llanura interior)
+        {sx_dir * rng.next_range(0.28f, 0.56f), sy_dir * rng.next_range(-0.34f, 0.24f),
+         rng.next_range(1.48f, 1.88f), rng.next_range(1.38f, 1.78f), 1.02f},
+        // Promontorio oriental extremo / cabo sudoriental
+        {sx_dir * rng.next_range(0.60f, 0.78f), sy_dir * rng.next_range(-0.40f, 0.36f),
+         rng.next_range(2.15f, 2.85f), rng.next_range(2.00f, 2.65f), 0.96f},
     };
 
-    // Two opposing coastal gulfs opening toward the outer ocean edges so seas form sweeping
-    // bays/peninsulas rather than isolated square puddles, plus one smaller flanking cove.
-    const bool gulf_south = (rng.next_u32() & 1U) != 0;
-    const float gulf_x = rng.next_range(-0.30f, 0.24f);
-    const float gulf_y = gulf_south ? rng.next_range(0.50f, 0.72f) : rng.next_range(-0.72f, -0.50f);
-    const float gulf_rx = rng.next_range(0.22f, 0.32f);
-    const float gulf_ry = rng.next_range(0.32f, 0.44f);
+    // 1 o 2 islas costeras procedurales cerca de bahías principales.
+    const bool island_west = (rng.next_u32() & 1U) != 0;
+    const float isl1_x = sx_dir * (island_west ? rng.next_range(-0.84f, -0.68f) : rng.next_range(0.68f, 0.84f));
+    const float isl1_y = sy_dir * (island_west ? rng.next_range(-0.56f, -0.26f) : rng.next_range(0.32f, 0.58f));
+    const float isl1_rx = rng.next_range(0.11f, 0.15f);
+    const float isl1_ry = rng.next_range(0.17f, 0.24f);
 
-    const float bay_x = rng.next_range(-0.46f, 0.44f);
-    const float bay_y = gulf_south ? rng.next_range(-0.78f, -0.54f) : rng.next_range(0.54f, 0.78f);
-    const float bay_rx = rng.next_range(0.18f, 0.28f);
-    const float bay_ry = rng.next_range(0.26f, 0.38f);
+    const float isl2_x = sx_dir * rng.next_range(-0.54f, 0.34f);
+    const float isl2_y = sy_dir * (flip_y ? rng.next_range(-0.78f, -0.58f) : rng.next_range(0.58f, 0.78f));
+    const float isl2_rx = rng.next_range(0.10f, 0.14f);
+    const float isl2_ry = rng.next_range(0.13f, 0.19f);
 
-    const bool cove_west = (rng.next_u32() & 1U) != 0;
-    const float cove_x = cove_west ? rng.next_range(-0.88f, -0.66f) : rng.next_range(0.66f, 0.88f);
-    const float cove_y = rng.next_range(-0.34f, 0.34f);
-    const float cove_rx = rng.next_range(0.18f, 0.28f);
-    const float cove_ry = rng.next_range(0.22f, 0.34f);
+    // 4 golfos/bahías asimétricos abiertos hacia los bordes exteriores.
+    struct Gulf {
+        float x;
+        float y;
+        float rx;
+        float ry;
+        float strength;
+    };
+    const Gulf gulfs[4] = {
+        // Gran golfo principal en el flanco norte o sur
+        {sx_dir * rng.next_range(-0.34f, 0.18f), sy_dir * rng.next_range(0.46f, 0.72f),
+         rng.next_range(0.21f, 0.30f), rng.next_range(0.34f, 0.48f), 1.24f},
+        // Bahía profunda opuesta (desplazada en X para evitar simetría)
+        {sx_dir * rng.next_range(-0.52f, -0.04f), sy_dir * rng.next_range(-0.78f, -0.50f),
+         rng.next_range(0.19f, 0.27f), rng.next_range(0.30f, 0.44f), 1.08f},
+        // Ensenada / mar interior lateral occidental
+        {sx_dir * rng.next_range(-0.92f, -0.72f), sy_dir * rng.next_range(-0.32f, 0.02f),
+         rng.next_range(0.20f, 0.30f), rng.next_range(0.24f, 0.36f), 0.94f},
+        // Golfo nororiental / oriental secundario
+        {sx_dir * rng.next_range(0.28f, 0.64f), sy_dir * rng.next_range(-0.84f, -0.56f),
+         rng.next_range(0.18f, 0.26f), rng.next_range(0.28f, 0.42f), 0.96f},
+    };
 
     const float aspect = static_cast<float>(params.width) / static_cast<float>(params.height);
     const float inv_w = 1.0f / static_cast<float>(params.width);
@@ -482,66 +565,66 @@ core::Error stage_generate_continent(const GenerationParams& params, WorldMap& w
             const float u = (static_cast<float>(x) + 0.5f) * inv_w;
             const float nx = (u - 0.5f) * 2.0f;
 
-            // Domain warp coordinates before evaluating continental shape & noise.
+            // Deformación de dominio multi-octava antes de evaluar forma y relieve.
             const float freq = params.continent_frequency;
-            const float wx = noise_warp_x.fbm(nx * freq * 0.65f + 1.7f, ny * freq * 0.65f + 9.2f, 3);
-            const float wy = noise_warp_y.fbm(nx * freq * 0.65f + 8.3f, ny * freq * 0.65f + 2.8f, 3);
+            const float wx = noise_warp_x.fbm(nx * freq * 0.72f + 1.7f, ny * freq * 0.72f + 9.2f, 3);
+            const float wy = noise_warp_y.fbm(nx * freq * 0.72f + 8.3f, ny * freq * 0.72f + 2.8f, 3);
 
-            const float sx = nx * aspect * 0.56f + wx * params.coast_warp_strength * 0.68f;
-            const float sy = ny * 0.96f + wy * params.coast_warp_strength * 0.68f;
+            const float sx = nx * aspect * 0.52f + wx * params.coast_warp_strength * 0.62f;
+            const float sy = ny * 0.92f + wy * params.coast_warp_strength * 0.62f;
 
-            const float base = noise_base.fbm(sx * freq * 0.78f, sy * freq * 0.78f, 4, 2.08f, 0.52f);
-            const float ridge = noise_detail.ridged_fbm(sx * freq * 1.50f + 4.1f, sy * freq * 1.50f - 3.7f, 3);
+            const float base = noise_base.fbm(sx * freq * 0.85f, sy * freq * 0.85f, 4, 2.12f, 0.54f);
+            const float ridge = noise_detail.ridged_fbm(sx * freq * 1.75f + 4.1f, sy * freq * 1.75f - 3.7f, 3);
+            const float fine = noise_detail.fbm(nx * 5.8f + wx * 1.1f, ny * 5.8f + wy * 1.1f, 2, 2.0f, 0.5f);
 
-            // Warp the envelope lookup coordinates so outer coastlines curve into natural capes & bays.
-            const float wnx = nx + wx * (params.coast_warp_strength * 0.34f);
-            const float wny = ny + wy * (params.coast_warp_strength * 0.38f);
+            const float wnx = nx + wx * (params.coast_warp_strength * 0.28f);
+            const float wny = ny + wy * (params.coast_warp_strength * 0.30f);
 
             float min_dist = 10.0f;
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 7; ++i) {
                 const float dx = (wnx - lobes[i].x) * lobes[i].inv_rx;
                 const float dy = (wny - lobes[i].y) * lobes[i].inv_ry;
-                const float d = std::sqrt(dx * dx + dy * dy);
-                min_dist = (i == 0) ? d : smooth_min(min_dist, d, 0.28f);
+                const float d = std::sqrt(dx * dx + dy * dy) / lobes[i].weight;
+                min_dist = (i == 0) ? d : smooth_min(min_dist, d, 0.22f);
             }
 
-            float mask = 1.0f - clampf(std::pow(min_dist, 1.18f) * 0.66f, 0.0f, 1.45f);
+            float mask = 1.0f - clampf(std::pow(min_dist, 1.12f) * 0.70f, 0.0f, 1.50f);
 
-            // Soft elliptical ocean frame ONLY near the extreme outer rim (no flat rectangular edges).
-            const float rx = nx / 0.96f;
-            const float ry = ny / 0.94f;
-            const float r_ell = std::sqrt(rx * rx + ry * ry);
-            const float rim_t = clampf((r_ell - 0.78f) / 0.22f, 0.0f, 1.0f);
-            const float rim_fade = 1.0f - rim_t * rim_t * (3.0f - 2.0f * rim_t);
-            mask *= rim_fade;
-
-            // Carve primary open gulf, opposing bay, and flanking western/eastern cove.
-            const float gx = (nx + wx * 0.16f - gulf_x) / gulf_rx;
-            const float gy = (ny + wy * 0.16f - gulf_y) / gulf_ry;
-            const float gdist = gx * gx + gy * gy;
-            if (gdist < 1.0f) {
-                const float carve = (1.0f - gdist) * (1.0f - gdist);
-                mask -= carve * (params.gulf_strength * 1.18f);
+            // Excavar golfos y bahías pronunciados abiertos al océano exterior.
+            for (int g = 0; g < 4; ++g) {
+                const float gx = (nx + wx * 0.14f - gulfs[g].x) / gulfs[g].rx;
+                const float gy = (ny + wy * 0.14f - gulfs[g].y) / gulfs[g].ry;
+                const float gdist = gx * gx + gy * gy;
+                if (gdist < 1.0f) {
+                    const float carve = (1.0f - gdist) * (1.0f - gdist);
+                    mask -= carve * (params.gulf_strength * gulfs[g].strength);
+                }
             }
 
-            const float bx = (nx + wy * 0.16f - bay_x) / bay_rx;
-            const float by = (ny + wx * 0.16f - bay_y) / bay_ry;
-            const float bdist = bx * bx + by * by;
-            if (bdist < 1.0f) {
-                const float carve = (1.0f - bdist) * (1.0f - bdist);
-                mask -= carve * (params.gulf_strength * 0.96f);
-            }
+            // Sumar islas costeras bien definidas cerca de bahías principales.
+            auto add_island = [&](float ix, float iy, float irx, float iry) {
+                const float dx = (nx + wx * 0.08f - ix) / irx;
+                const float dy = (ny + wy * 0.08f - iy) / iry;
+                const float id2 = dx * dx + dy * dy;
+                if (id2 < 1.0f) {
+                    const float bump = (1.0f - id2);
+                    mask = std::max(mask, bump * 0.96f);
+                }
+            };
+            add_island(isl1_x, isl1_y, isl1_rx, isl1_ry);
+            add_island(isl2_x, isl2_y, isl2_rx, isl2_ry);
 
-            const float cx = (nx + wx * 0.14f - cove_x) / cove_rx;
-            const float cy = (ny + wy * 0.14f - cove_y) / cove_ry;
-            const float cdist = cx * cx + cy * cy;
-            if (cdist < 1.0f) {
-                const float carve = (1.0f - cdist) * (1.0f - cdist);
-                mask -= carve * (params.gulf_strength * 0.80f);
-            }
+            // Marco suave únicamente en los márgenes extremos (mantiene 85-90% ancho / 75-85% alto sin cortes).
+            const float ax = std::fabs(nx);
+            const float ay = std::fabs(ny);
+            const float fade_x_t = clampf((ax - 0.82f) / 0.14f, 0.0f, 1.0f);
+            const float fade_y_t = clampf((ay - 0.76f) / 0.18f, 0.0f, 1.0f);
+            const float fade_x = 1.0f - fade_x_t * fade_x_t * (3.0f - 2.0f * fade_x_t);
+            const float fade_y = 1.0f - fade_y_t * fade_y_t * (3.0f - 2.0f * fade_y_t);
+            mask *= (fade_x * fade_y);
 
-            const float noise_term = (base * 0.5f + 0.5f) * 0.68f + ridge * 0.22f;
-            const float elevation = clampf(mask * 0.92f + noise_term * 0.42f - 0.14f, 0.0f, 1.0f);
+            const float noise_term = (base * 0.5f + 0.5f) * 0.58f + ridge * 0.22f + (fine * 0.5f + 0.5f) * 0.16f;
+            const float elevation = clampf(mask * 0.90f + noise_term * 0.42f - 0.14f, 0.0f, 1.0f);
 
             const std::size_t idx = cell_index(x, y, params.width);
             world.elevation[idx] = elevation;
@@ -603,10 +686,22 @@ core::Error stage_refine_coastlines(const GenerationParams& params, WorldMap& wo
         return core::Error::make(core::ErrorCode::PlatformFailure, "No landmass generated");
     }
 
-    std::size_t main_comp_idx = 0;
-    for (std::size_t i = 1; i < land_comps.size(); ++i) {
-        if (land_comps[i].size > land_comps[main_comp_idx].size) {
-            main_comp_idx = i;
+    // Conservar el continente principal + hasta 2 islas costeras suficientemente grandes.
+    std::vector<std::size_t> comp_order(land_comps.size());
+    std::iota(comp_order.begin(), comp_order.end(), 0U);
+    std::sort(comp_order.begin(), comp_order.end(), [&](std::size_t a, std::size_t b) {
+        return land_comps[a].size > land_comps[b].size;
+    });
+
+    std::vector<bool> keep_comp(land_comps.size(), false);
+    int kept_islands = 0;
+    for (std::size_t rank = 0; rank < comp_order.size(); ++rank) {
+        const std::size_t ci = comp_order[rank];
+        if (rank == 0) {
+            keep_comp[ci] = true;
+        } else if (kept_islands < 2 && static_cast<int>(land_comps[ci].size) >= params.min_island_pixels) {
+            keep_comp[ci] = true;
+            ++kept_islands;
         }
     }
 
@@ -614,9 +709,9 @@ core::Error stage_refine_coastlines(const GenerationParams& params, WorldMap& wo
     std::uint16_t next_mass_id = 1;
     std::fill(world.landmass_id.begin(), world.landmass_id.end(), 0U);
 
-    for (std::size_t i = 0; i < land_comps.size(); ++i) {
-        const bool keep = (i == main_comp_idx) ||
-                          (static_cast<int>(land_comps[i].size) >= params.min_island_pixels);
+    for (std::size_t rank = 0; rank < comp_order.size(); ++rank) {
+        const std::size_t i = comp_order[rank];
+        const bool keep = keep_comp[i];
         const std::uint16_t mass_id = keep ? next_mass_id++ : 0U;
 
         queue.clear();
@@ -781,16 +876,56 @@ core::Error stage_place_seeds(
     const int count = std::max(6, std::min(params.target_provinces, static_cast<int>(land_indices.size())));
     out_seeds.reserve(static_cast<std::size_t>(count));
 
-    // Mitchell's best-candidate sampling: produces well-spaced seeds across irregular shapes.
-    DeterministicRng rng(params.seed ^ 0xD1B54A32D192ED03ULL);
-    constexpr int kCandidatesPerSeed = 28;
+    // Garantizar que cada isla conservada (landmass_id >= 2) reciba su propia semilla dedicada.
+    std::uint16_t max_mass = 1;
+    for (std::uint32_t idx : land_indices) {
+        if (world.landmass_id[idx] > max_mass) {
+            max_mass = world.landmass_id[idx];
+        }
+    }
 
-    const std::uint32_t first_idx = land_indices[rng.next_bounded(static_cast<std::uint32_t>(land_indices.size()))];
-    out_seeds.push_back(ProvinceSeed{
-        static_cast<float>(first_idx % static_cast<std::uint32_t>(w)),
-        static_cast<float>(first_idx / static_cast<std::uint32_t>(w)),
-        0.0f
-    });
+    std::vector<std::uint32_t> main_indices;
+    main_indices.reserve(land_indices.size());
+    for (std::uint32_t idx : land_indices) {
+        if (world.landmass_id[idx] == 1U) {
+            main_indices.push_back(idx);
+        }
+    }
+    if (main_indices.empty()) {
+        main_indices = land_indices;
+    }
+
+    for (std::uint16_t mid = 2; mid <= max_mass && static_cast<int>(out_seeds.size()) < count; ++mid) {
+        double sx = 0.0, sy = 0.0;
+        std::uint64_t mcnt = 0;
+        for (std::uint32_t idx : land_indices) {
+            if (world.landmass_id[idx] == mid) {
+                sx += static_cast<double>(idx % static_cast<std::uint32_t>(w));
+                sy += static_cast<double>(idx / static_cast<std::uint32_t>(w));
+                ++mcnt;
+            }
+        }
+        if (mcnt > 0) {
+            out_seeds.push_back(ProvinceSeed{
+                static_cast<float>(sx / static_cast<double>(mcnt)),
+                static_cast<float>(sy / static_cast<double>(mcnt)),
+                0.0f
+            });
+        }
+    }
+
+    // Muestreo de mejor candidato de Mitchell en el continente principal.
+    DeterministicRng rng(params.seed ^ 0xD1B54A32D192ED03ULL);
+    constexpr int kCandidatesPerSeed = 32;
+
+    if (out_seeds.empty() || static_cast<int>(out_seeds.size()) < count) {
+        const std::uint32_t first_idx = main_indices[rng.next_bounded(static_cast<std::uint32_t>(main_indices.size()))];
+        out_seeds.push_back(ProvinceSeed{
+            static_cast<float>(first_idx % static_cast<std::uint32_t>(w)),
+            static_cast<float>(first_idx / static_cast<std::uint32_t>(w)),
+            0.0f
+        });
+    }
 
     while (static_cast<int>(out_seeds.size()) < count) {
         float best_dist_sq = -1.0f;
@@ -799,7 +934,7 @@ core::Error stage_place_seeds(
 
         for (int c = 0; c < kCandidatesPerSeed; ++c) {
             const std::uint32_t cand_idx =
-                land_indices[rng.next_bounded(static_cast<std::uint32_t>(land_indices.size()))];
+                main_indices[rng.next_bounded(static_cast<std::uint32_t>(main_indices.size()))];
             const float cx = static_cast<float>(cand_idx % static_cast<std::uint32_t>(w));
             const float cy = static_cast<float>(cand_idx / static_cast<std::uint32_t>(w));
 
@@ -839,6 +974,20 @@ core::Error stage_build_regions(
     const int h = world.height;
     const std::size_t seed_count = seeds.size();
 
+    // Asociar cada semilla con su masa terrestre para impedir que una provincia
+    // continental salte el mar hacia una isla (o viceversa).
+    std::vector<std::uint16_t> seed_mass(seed_count, 0U);
+    std::vector<bool> mass_has_seed(32, false);
+    for (std::size_t s = 0; s < seed_count; ++s) {
+        const int sx = std::max(0, std::min(w - 1, static_cast<int>(seeds[s].x + 0.5f)));
+        const int sy = std::max(0, std::min(h - 1, static_cast<int>(seeds[s].y + 0.5f)));
+        const std::uint16_t mid = world.landmass_id[cell_index(sx, sy, w)];
+        seed_mass[s] = mid;
+        if (mid < mass_has_seed.size()) {
+            mass_has_seed[mid] = true;
+        }
+    }
+
     for (int y = 0; y < h; ++y) {
         const float fy = static_cast<float>(y);
         for (int x = 0; x < w; ++x) {
@@ -848,6 +997,8 @@ core::Error stage_build_regions(
                 continue;
             }
 
+            const std::uint16_t px_mass = world.landmass_id[idx];
+            const bool filter_mass = (px_mass < mass_has_seed.size() && mass_has_seed[px_mass]);
             const float wx = static_cast<float>(x) + warp.dx[idx];
             const float wy = fy + warp.dy[idx];
 
@@ -855,6 +1006,9 @@ core::Error stage_build_regions(
             std::uint16_t best_id = 0;
 
             for (std::size_t s = 0; s < seed_count; ++s) {
+                if (filter_mass && seed_mass[s] != px_mass) {
+                    continue;
+                }
                 const float dx = wx - seeds[s].x;
                 const float dy = wy - seeds[s].y;
                 const float score = dx * dx + dy * dy - seeds[s].weight;
@@ -995,15 +1149,39 @@ core::Error stage_compute_adjacency(const GenerationParams& params, WorldMap& wo
         p.max_y = -1;
     }
 
-    auto add_border = [&](std::uint16_t a, std::uint16_t b) {
+    struct BorderMidAccum {
+        std::uint16_t to = kNoProvince;
+        double sum_x = 0.0;
+        double sum_y = 0.0;
+        std::uint32_t samples = 0U;
+    };
+    std::vector<std::vector<BorderMidAccum>> mid_accum(compact_count);
+
+    auto add_border = [&](std::uint16_t a, std::uint16_t b, double mx, double my) {
         auto& list = world.provinces[a].neighbors;
+        bool found = false;
         for (ProvinceNeighbor& n : list) {
             if (n.province_id == b) {
                 ++n.border_length;
-                return;
+                found = true;
+                break;
             }
         }
-        list.push_back(ProvinceNeighbor{b, 1U});
+        if (!found) {
+            list.push_back(ProvinceNeighbor{b, 1U, 0.0f, 0.0f, false});
+        }
+        if (a < b) {
+            auto& alist = mid_accum[a];
+            for (BorderMidAccum& m : alist) {
+                if (m.to == b) {
+                    m.sum_x += mx;
+                    m.sum_y += my;
+                    ++m.samples;
+                    return;
+                }
+            }
+            alist.push_back(BorderMidAccum{b, mx, my, 1U});
+        }
     };
 
     for (int y = 0; y < h; ++y) {
@@ -1035,7 +1213,33 @@ core::Error stage_compute_adjacency(const GenerationParams& params, WorldMap& wo
                 if (npid == kNoProvince) {
                     p.is_coastal = true;
                 } else if (npid != pid) {
-                    add_border(pid, npid);
+                    add_border(pid, npid,
+                               0.5 * static_cast<double>(x + nx),
+                               0.5 * static_cast<double>(y + ny));
+                }
+            }
+        }
+    }
+
+    for (std::uint16_t a = 0; a < compact_count; ++a) {
+        for (const BorderMidAccum& m : mid_accum[a]) {
+            if (m.samples == 0U || m.to >= compact_count) continue;
+            const float bx = static_cast<float>(m.sum_x / static_cast<double>(m.samples));
+            const float by = static_cast<float>(m.sum_y / static_cast<double>(m.samples));
+            for (ProvinceNeighbor& nb : world.provinces[a].neighbors) {
+                if (nb.province_id == m.to) {
+                    nb.border_x = bx;
+                    nb.border_y = by;
+                    nb.has_border_point = true;
+                    break;
+                }
+            }
+            for (ProvinceNeighbor& nb : world.provinces[m.to].neighbors) {
+                if (nb.province_id == a) {
+                    nb.border_x = bx;
+                    nb.border_y = by;
+                    nb.has_border_point = true;
+                    break;
                 }
             }
         }
@@ -1273,16 +1477,19 @@ core::Error stage_assign_nations(const GenerationParams& /*params*/, WorldMap& w
                 if (p.nation_id != kNoNation) {
                     continue;
                 }
+                // Asignar islas o provincias aisladas a la nación costera ya asignada más cercana.
                 std::uint8_t nearest_nid = 0;
                 float nearest_d2 = std::numeric_limits<float>::max();
-                for (std::uint8_t nid = 0; nid < kNationCount; ++nid) {
-                    const Province& a = world.provinces[world.nations[nid].anchor_province_id];
-                    const float dx = p.center_x - a.center_x;
-                    const float dy = p.center_y - a.center_y;
-                    const float d2 = dx * dx + dy * dy;
+                for (const Province& other : world.provinces) {
+                    if (other.nation_id == kNoNation || other.id == p.id) {
+                        continue;
+                    }
+                    const int dx = std::max(0, std::max(p.min_x - other.max_x, other.min_x - p.max_x));
+                    const int dy = std::max(0, std::max(p.min_y - other.max_y, other.min_y - p.max_y));
+                    const float d2 = static_cast<float>(dx * dx + dy * dy);
                     if (d2 < nearest_d2) {
                         nearest_d2 = d2;
-                        nearest_nid = nid;
+                        nearest_nid = other.nation_id;
                     }
                 }
                 p.nation_id = nearest_nid;
@@ -1468,15 +1675,15 @@ core::Error stage_bake_map_buffer(
 
     out_rgba32.resize(total);
 
-    // Muted early-20th-century historical atlas palette.
-    constexpr graphics::Color kOceanDeep{40, 60, 74, 255};
-    constexpr graphics::Color kOceanMid{52, 75, 91, 255};
-    constexpr graphics::Color kOceanShallow{68, 96, 112, 255};
-    constexpr graphics::Color kOceanCoastFoam{86, 116, 130, 255};
-    constexpr graphics::Color kCoastInk{24, 30, 28, 255};
-    constexpr graphics::Color kNationalBorderInk{26, 26, 24, 255};
-    constexpr graphics::Color kHighlightCream{238, 224, 182, 255};
-    constexpr graphics::Color kSelectGold{224, 188, 96, 255};
+    // Paleta de atlas histórico de principios del siglo XX con alto contraste mar/tierra.
+    constexpr graphics::Color kOceanDeep{26, 44, 60, 255};
+    constexpr graphics::Color kOceanMid{36, 58, 76, 255};
+    constexpr graphics::Color kOceanShallow{56, 86, 106, 255};
+    constexpr graphics::Color kOceanCoastFoam{96, 132, 148, 255};
+    constexpr graphics::Color kCoastInk{14, 20, 22, 255};
+    constexpr graphics::Color kNationalBorderInk{18, 20, 18, 255};
+    constexpr graphics::Color kHighlightCream{242, 230, 188, 255};
+    constexpr graphics::Color kSelectGold{232, 194, 96, 255};
 
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -1548,21 +1755,21 @@ core::Error stage_bake_map_buffer(
                 }
             }
 
-            // Crisp border layering priority: selection > coast > national border > provincial border.
+            // Prioridad nítida de bordes: selección > costa > frontera nacional > provincial.
             if (is_selected && (is_coast || is_nat_border || is_prov_border)) {
                 color = kSelectGold;
             } else if (is_hovered && (is_coast || is_nat_border || is_prov_border)) {
-                color = mix_color(color, kHighlightCream, 0.55f);
+                color = mix_color(color, kHighlightCream, 0.58f);
             } else if (is_coast) {
                 color = kCoastInk;
             } else if (is_nat_border && options.show_national_borders) {
                 color = kNationalBorderInk;
             } else if (is_prov_border && options.show_provincial_borders) {
-                // Muted darkened seam between provinces of the same nation.
+                // Costura provincial limpia entre territorios de la misma nación.
                 if (((x + y) & 1) == 0) {
-                    color = adjust_color(color, -26);
+                    color = adjust_color(color, -32);
                 } else {
-                    color = adjust_color(color, -14);
+                    color = adjust_color(color, -18);
                 }
             }
 

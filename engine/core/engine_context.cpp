@@ -53,14 +53,14 @@ Error EngineContext::initialize(const configuration::AppConfig& config) noexcept
     const platform::PlatformInfo info = platform::get_platform_info();
     ENGINE_LOG_INFO(
         "core",
-        "Engine initialized | OS: %s | Arch: %s | Build: %s | Backend: %s",
+        "Motor inicializado | SO: %s | Arq: %s | Compilación: %s | Backend: %s",
         platform::to_string(info.os),
         platform::to_string(info.arch),
         platform::to_string(info.build_type),
         platform::get_backend_name());
     ENGINE_LOG_INFO(
         "core",
-        "Target FPS: %u | Max dt: %u ms | Memory budget: %u MiB",
+        "FPS objetivo: %u | dt máx: %u ms | Presupuesto RAM: %u MiB",
         static_cast<unsigned int>(config_.target_fps),
         static_cast<unsigned int>(config_.max_frame_dt_ms),
         static_cast<unsigned int>(config_.memory_budget_mb));

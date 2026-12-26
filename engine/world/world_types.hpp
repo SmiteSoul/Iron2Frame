@@ -18,42 +18,42 @@ constexpr std::uint8_t kNationCount = 6U;
 struct GenerationParams {
     std::uint64_t seed = 1001ULL;
 
-    /// Logical map texture resolution baked once after generation.
-    int width = 560;
-    int height = 280;
+    /// Resolución lógica de la textura del mapa horneada tras generar.
+    int width = 640;
+    int height = 304;
 
-    /// Desired number of provinces (actual count equals placed land seeds, ~40).
+    /// Cantidad objetivo de provincias (~40).
     int target_provinces = 40;
 
-    /// Number of Lloyd relaxation iterations used to balance province areas.
+    /// Iteraciones de relajación de Lloyd para equilibrar áreas provinciales.
     int lloyd_iterations = 3;
 
-    /// Sea level threshold applied to the normalized elevation field (0..1).
-    float sea_level = 0.41f;
+    /// Umbral de nivel del mar aplicado al campo normalizado (0..1).
+    float sea_level = 0.45f;
 
-    /// Continental noise frequency (lower = broader landmass).
-    float continent_frequency = 2.45f;
+    /// Frecuencia del ruido continental (menor = masas más amplias).
+    float continent_frequency = 2.65f;
 
-    /// Domain warp strength applied to coastlines (gives natural bays & peninsulas).
-    float coast_warp_strength = 0.62f;
+    /// Fuerza de deformación de costas (penínsulas, cabos y bahías pronunciadas).
+    float coast_warp_strength = 0.72f;
 
-    /// Strength of the carved gulf / inland sea feature (0 = disabled).
-    float gulf_strength = 0.56f;
+    /// Fuerza de los golfos y bahías abiertos excavados (0 = desactivado).
+    float gulf_strength = 0.76f;
 
-    /// Domain warp strength applied to internal province borders (avoids straight Voronoi lines).
-    float border_warp_strength = 16.0f;
+    /// Fuerza de deformación de fronteras internas (evita líneas rectas).
+    float border_warp_strength = 18.0f;
 
-    /// Noise frequency for internal province border displacement.
-    float border_warp_frequency = 0.032f;
+    /// Frecuencia de ruido para deformación de fronteras internas.
+    float border_warp_frequency = 0.028f;
 
-    /// Minimum island size in pixels (smaller fragments are pruned to ocean).
-    int min_island_pixels = 900;
+    /// Tamaño mínimo de isla en píxeles (conserva islas costeras razonables).
+    int min_island_pixels = 650;
 
-    /// Minimum enclosed water body size in pixels (smaller puddles are filled to land).
-    int min_lake_pixels = 220;
+    /// Tamaño mínimo de cuerpo de agua interior en píxeles.
+    int min_lake_pixels = 300;
 
-    /// Strength of the weight adjustment during Lloyd relaxation (equalizes province sizes).
-    float area_balance_strength = 0.32f;
+    /// Fuerza de ajuste de pesos en Lloyd (equilibra tamaños provinciales).
+    float area_balance_strength = 0.36f;
 };
 
 /// One of the 6 initial nations in the European-inspired regional scenario.
@@ -69,10 +69,14 @@ struct Nation {
     std::uint32_t total_area = 0;
 };
 
-/// Neighbor relationship recording exact shared border length in pixels.
+/// Neighbor relationship recording exact shared border length in pixels
+/// and centroid crossing coordinate `(border_x, border_y)`.
 struct ProvinceNeighbor {
     std::uint16_t province_id = kNoProvince;
     std::uint32_t border_length = 0;
+    float border_x = 0.0f;
+    float border_y = 0.0f;
+    bool has_border_point = false;
 };
 
 /// Single generated territorial province.
